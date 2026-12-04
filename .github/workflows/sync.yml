@@ -10,19 +10,23 @@ on:
 jobs:
   scrobble:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: production # Binds to the 'production' environment for secrets and protection rules
+    permissions:
+      contents: read
+      actions: write # for the keep-alive step
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Cache dependencies
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
@@ -33,7 +37,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Cache scrobble database
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: data.db
           key: ${{ runner.os }}-scrobble-db-${{ github.run_id }}-${{ github.run_attempt }}
@@ -41,14 +45,35 @@ jobs:
             ${{ runner.os }}-scrobble-db-${{ github.run_id }}-
             ${{ runner.os }}-scrobble-db-
 
+      - name: Build YouTube Music auth from cookie secret
+        env:
+          YTMUSIC_COOKIE: ${{ secrets.YTMUSIC_COOKIE }}
+          YTMUSIC_AUTHUSER: ${{ vars.YTMUSIC_AUTHUSER }}
+        run: python .github/scripts/build_browser_json.py
+
       - name: Run YouTube Music Scrobbler
         env:
           LAST_FM_API: ${{ secrets.LAST_FM_API }}
           LAST_FM_API_SECRET: ${{ secrets.LAST_FM_API_SECRET }}
           LASTFM_SESSION: ${{ secrets.LASTFM_SESSION }}
-          YTMUSIC_AUTH_KEY: ${{ secrets.YTMUSIC_AUTH_KEY }}
+          # When YTMUSIC_COOKIE is set it wins; the encrypted browser.json.enc is only used without it.
+          YTMUSIC_AUTH_KEY: ${{ secrets.YTMUSIC_COOKIE == '' && secrets.YTMUSIC_AUTH_KEY || '' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SCROBBLE_TIMEZONE: ${{ secrets.SCROBBLE_TIMEZONE || vars.SCROBBLE_TIMEZONE || 'Europe/London' }}
         run: python start_ytm_scobble.py
+
+      - name: Remove generated auth file
+        if: always()
+        run: rm -f browser.json
+
+      # GitHub turns off scheduled workflows in public repos after 60 days with no
+      # repository activity. Re-enabling the workflow through the API keeps it alive.
+      - name: Keep schedule alive
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/sync.yml/enable"
 
   notify_failure:
     needs: scrobble
