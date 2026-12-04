@@ -30,6 +30,19 @@ def authorize(user_token):
     return apiResp.text
 
 
+def get_mobile_session(username, password):
+    """Get a Last.fm session key from a username and password (auth.getMobileSession)."""
+    params = {
+        'api_key': os.environ['LAST_FM_API'],
+        'method': 'auth.getMobileSession',
+        'username': username,
+        'password': password,
+    }
+    params['api_sig'] = hashRequest(params, secret)
+    apiResp = _get_post_func()(api_head, data=params)
+    return apiResp.text
+
+
 def nowPlaying(song_name, artist_name, session_key):
     params = {
         'method': 'track.updateNowPlaying',
