@@ -195,10 +195,9 @@ def test_auth_error_stops_processing(tmp_path, monkeypatch):
     monkeypatch.setattr(s, "send_success_notification", lambda **kwargs: captured.update(kwargs))
 
     process = s.ImprovedProcess()
-    assert process.execute() is True
-    assert captured["scrobbled_count"] == 0
-    assert captured["to_scrobble_count"] == 5
-    assert captured["failed_count"] == 0
+    # An auth failure fails the run (so CI alerts) and records nothing, so songs are retried.
+    assert process.execute() is False
+    assert captured == {}
     rows = process.conn.execute("SELECT COUNT(*) FROM scrobbles").fetchone()[0]
     assert rows == 0
 
