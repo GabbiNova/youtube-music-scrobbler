@@ -15,6 +15,15 @@ import requests
 import lastpy
 
 
+# Last.fm error codes meaning the API key/secret or session is unusable:
+# 4 auth failed, 9 invalid session, 10 invalid API key, 13 invalid signature, 26 key suspended
+LASTFM_AUTH_ERROR_CODES = {"4", "9", "10", "13", "26"}
+
+
+class LastFmAuthError(Exception):
+    """Last.fm rejected the API key, signature or session key."""
+
+
 class FailureType(Enum):
     AUTH = "AUTH"
     NETWORK = "NETWORK"
@@ -123,7 +132,8 @@ class ErrorCategorizer:
         if any(keyword in error_message for keyword in [
             "401", "UNAUTHENTICATED", "authentication credential",
             "Headers.append", "invalid header value", "Authentication required",
-            "cookie appears to be expired", "login is required", "__Secure-3PAPISID"
+            "cookie appears to be expired", "login is required", "__Secure-3PAPISID",
+            "Last.fm auth error"
         ]):
             return FailureType.AUTH
         
@@ -274,6 +284,13 @@ class SmartScrobbler:
 
                 # Return True if at least one scrobble was accepted
                 return accepted != '0' or ignored == '0'
+
+            error_el = root.find('error')
+            if error_el is not None and error_el.get('code') in LASTFM_AUTH_ERROR_CODES:
+                # Raise so the caller stops and leaves this song unrecorded for a retry.
+                raise LastFmAuthError(
+                    f"Last.fm auth error {error_el.get('code')}: {(error_el.text or '').strip()}"
+                )
 
             self.logger.error(f"No scrobbles element found in XML response: {xml_response}")
             return False

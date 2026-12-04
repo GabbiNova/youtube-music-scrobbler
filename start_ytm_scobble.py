@@ -203,10 +203,12 @@ class ImprovedProcess:
         if not self.api_key or not self.api_secret:
             raise ValueError("Missing LAST_FM_API or LAST_FM_API_SECRET environment variables")
 
-        try:
-            self.session = os.environ['LASTFM_SESSION']
-        except KeyError:
+        if os.environ.get('LASTFM_USERNAME') and os.environ.get('LASTFM_PASSWORD'):
+            # Username/password take priority: a fresh session is fetched on every run,
+            # so a stale LASTFM_SESSION can't break scrobbling.
             self.session = None
+        else:
+            self.session = os.environ.get('LASTFM_SESSION') or None
 
         self.scrobbler = SmartScrobbler(self.api_key, self.api_secret, dry_run=self.dry_run)
         self.position_tracker = PositionTracker()
@@ -300,12 +302,38 @@ class ImprovedProcess:
             logger.error(f"Error getting session: {xml_response}")
             raise Exception(e)
 
+    def get_mobile_session(self, username, password):
+        logger.info("Getting Last.fm session from username/password...")
+        xml_response = lastpy.get_mobile_session(username, password)
+        root = ET.fromstring(xml_response)
+        key_el = root.find('session/key')
+        if key_el is None or not key_el.text:
+            err = root.find('error')
+            msg = err.text.strip() if err is not None and err.text else "unknown error"
+            raise Exception(f"Last.fm rejected the login: {msg}")
+        return key_el.text
+
     def execute(self):
         """Main execution logic"""
         if not self.session:
             if self.dry_run:
                 logger.info("Dry run: Skipping Last.fm authentication")
                 self.session = "dry_run_session"
+            elif os.environ.get('LASTFM_USERNAME') and os.environ.get('LASTFM_PASSWORD'):
+                try:
+                    self.session = self.get_mobile_session(
+                        os.environ['LASTFM_USERNAME'], os.environ['LASTFM_PASSWORD']
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to authenticate with Last.fm: {e}")
+                    return False
+            elif os.environ.get('GITHUB_ACTIONS') == 'true':
+                # The browser/localhost flow below can't work on a CI runner and would hang.
+                logger.error(
+                    "No Last.fm session. Add LASTFM_SESSION, or LASTFM_USERNAME and "
+                    "LASTFM_PASSWORD, to the 'production' environment secrets."
+                )
+                return False
             else:
                 try:
                     token = self.get_token()
@@ -381,6 +409,7 @@ class ImprovedProcess:
         love_failed_songs = []
 
         liked_song_keys = None
+        auth_failed = False
 
         scrobbles_map = {
             (r[0], r[1], r[2]): (r[3], r[4], r[5])
@@ -456,10 +485,21 @@ class ImprovedProcess:
                 logger.error(f"Failed to process '{song['title']}' by {song['artist']}: {error} (Type: {failure_type.value})")
                 if failure_type == FailureType.AUTH:
                     logger.critical("Last.fm authentication error detected. Stopping execution.")
+                    auth_failed = True
                     break
                 failed_songs.append(f"{song['title']} by {song['artist']}")
 
         self.conn.commit()
+
+        if auth_failed:
+            # The failed song and everything after it were not recorded, so they are
+            # retried on the next run once the Last.fm login is fixed.
+            logger.error(
+                "Last.fm rejected the session. Unscrobbled songs were left unrecorded and will be "
+                "retried. Check LASTFM_USERNAME/LASTFM_PASSWORD (or LASTFM_SESSION)."
+            )
+            cursor.close()
+            return False
 
         report_now = get_scrobble_now()
         most_played_song = compute_most_played_song(today_songs, cursor=cursor)
