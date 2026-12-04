@@ -56,6 +56,8 @@ jobs:
           LAST_FM_API: ${{ secrets.LAST_FM_API }}
           LAST_FM_API_SECRET: ${{ secrets.LAST_FM_API_SECRET }}
           LASTFM_SESSION: ${{ secrets.LASTFM_SESSION }}
+          LASTFM_USERNAME: ${{ secrets.LASTFM_USERNAME }}
+          LASTFM_PASSWORD: ${{ secrets.LASTFM_PASSWORD }}
           # When YTMUSIC_COOKIE is set it wins; the encrypted browser.json.enc is only used without it.
           YTMUSIC_AUTH_KEY: ${{ secrets.YTMUSIC_COOKIE == '' && secrets.YTMUSIC_AUTH_KEY || '' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
